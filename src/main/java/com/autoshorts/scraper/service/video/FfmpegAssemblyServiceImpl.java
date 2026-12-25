@@ -1,14 +1,14 @@
 package com.autoshorts.scraper.service.video;
 
+import com.autoshorts.scraper.Model.Story;
 import com.autoshorts.scraper.config.AutoShortsProperties;
 import com.autoshorts.scraper.config.BackgroundMode;
 import com.autoshorts.scraper.util.ProcessRunner;
-import org.springframework.stereotype.Service;
-
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.stereotype.Service;
 
 @Service
 public class FfmpegAssemblyServiceImpl implements FfmpegAssemblyService {
@@ -20,12 +20,18 @@ public class FfmpegAssemblyServiceImpl implements FfmpegAssemblyService {
     }
 
     @Override
-    public Path assembleVideo(Path backgroundVideo, Path audioPath, Path captionPath, Path outputPath) throws Exception {
+    public Path assembleVideo(
+        Path backgroundVideo,
+        Path audioPath,
+        Path captionPath,
+        Path outputPath,
+        Story story
+    ) throws Exception {
         Files.createDirectories(outputPath.getParent());
 
         int width = properties.getVideo().getWidth();
         int height = properties.getVideo().getHeight();
-        String subtitleFilter = buildSubtitleFilter(captionPath);
+        String subtitleFilter = buildSubtitleFilter(captionPath, story);
 
         List<String> command = new ArrayList<>();
         command.add(properties.getFfmpeg().getPath());
@@ -36,7 +42,11 @@ public class FfmpegAssemblyServiceImpl implements FfmpegAssemblyService {
         command.add("-i");
         command.add(audioPath.toString());
 
-        if (properties.getVideo().getBackgroundMode() == BackgroundMode.BLUR_FILL) {
+        if (
+            story.getCrop() == null
+                ? properties.getVideo().getBackgroundMode() == BackgroundMode.BLUR_FILL
+                : !story.getCrop()
+        ) {
             command.add("-filter_complex");
             command.add(buildBlurFillFilter(width, height, subtitleFilter));
             command.add("-map");
@@ -61,31 +71,53 @@ public class FfmpegAssemblyServiceImpl implements FfmpegAssemblyService {
         command.add("aac");
         command.add("-b:a");
         command.add("192k");
-        command.add("-shortest");
+        double duration = MediaProbe.seconds(properties.getFfmpeg().getPath(), audioPath);
+        command.addAll(List.of("-t", Double.toString(duration), "-shortest"));
         command.add("-y");
-        command.add(outputPath.toString());
+        command.addAll(List.of("-pix_fmt", "yuv420p", "-ar", "48000"));
+        command.addAll(List.of("-movflags", "+faststart", outputPath.toString()));
 
         System.out.println("FFMPEG: Assembling " + width + "x" + height + " video...");
         ProcessRunner.run(command, 30);
 
-        if (!Files.exists(outputPath)) {
+        if (!Files.exists(outputPath) || Files.size(outputPath) == 0) {
             throw new IllegalStateException("ffmpeg did not produce video at " + outputPath);
         }
 
+        double rendered = MediaProbe.seconds(properties.getFfmpeg().getPath(), outputPath);
+        if (rendered + 0.1 < duration) throw new IllegalStateException(
+            "Video ended before the narration finished."
+        );
         return outputPath;
     }
 
     private String buildCropFilter(int width, int height) {
-        return "scale=" + width + ":" + height + ":force_original_aspect_ratio=increase,crop=" + width + ":" + height;
+        return (
+            "scale=" + width + ":" + height + ":force_original_aspect_ratio=increase,crop=" + width + ":" + height
+        );
     }
 
     private String buildBlurFillFilter(int width, int height, String subtitleFilter) {
         int blur = properties.getVideo().getBlurStrength();
-        String compose = "[0:v]split=2[bg][fg];"
-                + "[bg]scale=" + width + ":" + height + ":force_original_aspect_ratio=increase,crop="
-                + width + ":" + height + ",boxblur=" + blur + ":1[blurred];"
-                + "[fg]scale=" + width + ":" + height + ":force_original_aspect_ratio=decrease[sharp];"
-                + "[blurred][sharp]overlay=(W-w)/2:(H-h)/2";
+        String compose =
+            "[0:v]split=2[bg][fg];" +
+            "[bg]scale=" +
+            width +
+            ":" +
+            height +
+            ":force_original_aspect_ratio=increase,crop=" +
+            width +
+            ":" +
+            height +
+            ",boxblur=" +
+            blur +
+            ":1[blurred];" +
+            "[fg]scale=" +
+            width +
+            ":" +
+            height +
+            ":force_original_aspect_ratio=decrease[sharp];" +
+            "[blurred][sharp]overlay=(W-w)/2:(H-h)/2";
 
         if (subtitleFilter.isEmpty()) {
             return compose + "[vout]";
@@ -94,18 +126,39 @@ public class FfmpegAssemblyServiceImpl implements FfmpegAssemblyService {
         return compose + subtitleFilter + "[vout]";
     }
 
-    private String buildSubtitleFilter(Path captionPath) {
+    private String buildSubtitleFilter(Path captionPath, Story story) {
         if (captionPath == null || !Files.exists(captionPath)) {
             return "";
         }
 
         String subtitlePath = escapeFilterPath(toFilterRelativePath(captionPath).toString());
         AutoShortsProperties.Video video = properties.getVideo();
+        String color = "gold".equals(story.getColor())
+            ? "50DAFF"
+            : "mint".equals(story.getColor())
+              ? "BDFF80"
+              : "FFFFFF";
+        int size = story.getFontSize() == null ? video.getCaptionFontSize() : story.getFontSize();
+        int margin = story.getMargin() == null ? video.getCaptionMarginV() : story.getMargin();
+        // SRT's default libass canvas is 288 units high. Match the editor's width-based scale.
+        int captionSize = Math.max(1, Math.round((size * (float) video.getWidth()) / video.getHeight()));
+        int outline = Math.max(
+            1,
+            Math.round((video.getCaptionOutline() * (float) video.getWidth()) / video.getHeight())
+        );
         String forceStyle = escapeFilterOption(
-                "FontName=Arial,FontSize=" + video.getCaptionFontSize() + ",PrimaryColour=&HFFFFFF&,"
-                        + "OutlineColour=&H000000&,BackColour=&H00000000&,BorderStyle="
-                        + video.getCaptionBorderStyle() + ",Outline=" + video.getCaptionOutline()
-                        + ",Shadow=0,Alignment=2,MarginV=" + video.getCaptionMarginV());
+            "FontName=Arial,Bold=1,FontSize=" +
+                captionSize +
+                ",PrimaryColour=&H" +
+                color +
+                "&," +
+                "OutlineColour=&H000000&,BackColour=&H00000000&,BorderStyle=" +
+                video.getCaptionBorderStyle() +
+                ",Outline=" +
+                outline +
+                ",Shadow=0,Alignment=2,MarginV=" +
+                margin
+        );
 
         return ",subtitles=" + subtitlePath + ":force_style=" + forceStyle;
     }
@@ -120,17 +173,15 @@ public class FfmpegAssemblyServiceImpl implements FfmpegAssemblyService {
     }
 
     private String escapeFilterPath(String path) {
-        return path.replace("\\", "\\\\")
-                .replace(":", "\\:")
-                .replace("'", "\\'")
-                .replace(",", "\\,");
+        return path.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace(",", "\\,");
     }
 
     private String escapeFilterOption(String value) {
-        return value.replace("\\", "\\\\")
-                .replace(":", "\\:")
-                .replace("'", "\\'")
-                .replace(",", "\\,")
-                .replace("&", "\\&");
+        return value
+            .replace("\\", "\\\\")
+            .replace(":", "\\:")
+            .replace("'", "\\'")
+            .replace(",", "\\,")
+            .replace("&", "\\&");
     }
 }

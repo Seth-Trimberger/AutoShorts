@@ -21,6 +21,8 @@ public class ExternalToolValidator {
     @PostConstruct
     public void validateTools() {
         checkTool("ffmpeg", properties.getFfmpeg().getPath(), List.of("-version"));
+        String probe = java.nio.file.Path.of(properties.getFfmpeg().getPath()).resolveSibling("ffprobe").toString();
+        checkTool("ffprobe",probe,List.of("-version"));
         checkFfmpegSubtitleSupport();
         checkTool("edge-tts", properties.getTts().getEdgeTtsCommand(), List.of("--version"));
         checkTool("whisper", properties.getWhisper().getCommand(), List.of("--help"));
@@ -67,7 +69,7 @@ public class ExternalToolValidator {
 
         try {
             Process process = new ProcessBuilder(cmd)
-                    .redirectErrorStream(true)
+                    .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .start();
 
             if (!process.waitFor(15, TimeUnit.SECONDS)) {

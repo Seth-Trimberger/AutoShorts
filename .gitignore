@@ -23,3 +23,14 @@ Thumbs.db
 
 # Generated video pipeline outputs
 output/
+/render
+frontend/node_modules/
+frontend/dist/
+assets/backgrounds/upload-*
+
+# Third-party gameplay footage is installed locally only.
+/assets/backgrounds/Minecraft Parkour.mp4
+/assets/backgrounds/Subway Surfers.mp4
+
+client_secret*.json
+**/client_secret*.json

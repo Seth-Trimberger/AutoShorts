@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if [ ! -d frontend/node_modules ]; then npm ci --prefix frontend; fi
+npm run build --prefix frontend
+mvn -q package
+exec java -jar target/scraper-0.0.1-SNAPSHOT.jar --spring.profiles.active=studio "$@"

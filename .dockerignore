@@ -8,3 +8,10 @@ render
 .DS_Store
 assets/.DS_Store
 assets/backgrounds/.DS_Store
+
+frontend/node_modules
+frontend/dist
+assets/backgrounds
+
+client_secret*.json
+**/client_secret*.json

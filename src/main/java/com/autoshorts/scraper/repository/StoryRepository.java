@@ -9,13 +9,24 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Optional;
 
 @Repository
 public interface StoryRepository extends JpaRepository<Story, Long> {
     boolean existsByRedditId(String redditId);
 
+    Optional<Story> findByRedditId(String redditId);
+
+    Optional<Story> findByContentFingerprint(String contentFingerprint);
+
+    List<Story> findByContentFingerprintIsNullAndTitleIgnoreCaseOrderByIdAsc(String title);
+
     Optional<Story> findFirstByAssetStatusOrderByIdAsc(AssetStatus assetStatus);
+
+    Optional<Story> findFirstByImmediateTrueAndAssetStatusOrderByIdAsc(AssetStatus status);
+    List<Story> findByAssetStatusIn(List<AssetStatus> states);
+    List<Story> findByAssetStatusAndRetryAtBefore(AssetStatus status, java.time.Instant before);
 
     @Modifying
     @Transactional

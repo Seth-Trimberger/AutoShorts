@@ -1,5 +1,6 @@
 package com.autoshorts.scraper.service;
 
+import com.autoshorts.scraper.Model.Story;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -8,16 +9,31 @@ public class StoryProcessor {
     private static final int WORDS_PER_MINUTE = 150;
     private static final int MIN_SECONDS = 45;
 
+    public Story preparePastedStory(String text) {
+        PastedRedditPostParser.ParsedPost post = PastedRedditPostParser.parseForImport(text);
+        if (post.title().codePointCount(0, post.title().length()) > 255) {
+            throw new IllegalArgumentException("The title must be 255 characters or fewer.");
+        }
+        String content = processForScript(post.title(), post.body());
+        if (content.isBlank()) {
+            throw new IllegalArgumentException("The story has no text to narrate.");
+        }
+
+        Story story = new Story();
+        story.setTitle(post.title());
+        story.setContent(content);
+        return story;
+    }
+
     public String processForScript(String title, String rawContent) {
         if (rawContent == null || rawContent.isEmpty()) return "";
 
         // Remove URLs and Emojis
-        String clean = rawContent.replaceAll("https?://\\S+\\s?", "");
-        clean = clean.replaceAll("[^\\p{L}\\p{N}\\p{P}\\p{Z}]", "");
+        String clean = rawContent.replaceAll("https?://\\S+", "");
+        clean = clean.replaceAll("[^\\p{L}\\p{N}\\p{P}\\p{Z}\\t\\r\\n]", "");
 
         // Format Edits/Updates for narration
-        clean = clean.replaceAll("(?i)EDIT:", "\n\nUpdate: ");
-        clean = clean.replaceAll("(?i)UPDATE:", "\n\nUpdate: ");
+        clean = clean.replaceAll("(?i)(?:EDIT|UPDATE):", "\n\nUpdate: ");
 
         return clean.trim();
     }
