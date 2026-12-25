@@ -27,7 +27,7 @@ class QueueProcessorTest {
         when(redditService.scrapeStoryFromUrl(item.getUrl())).thenReturn(null);
 
         QueueProcessor processor = new QueueProcessor(
-                queueRepository, redditService, storyRepository, storyProcessor);
+                queueRepository, redditService, storyRepository, storyProcessor, mock(StoryArchive.class));
 
         processor.processNextInQueue();
         assertEquals(QueueItem.PENDING, item.getStatus());

@@ -1,7 +1,6 @@
 package com.autoshorts.scraper.service.video;
 
 import com.autoshorts.scraper.config.AutoShortsProperties;
-import com.autoshorts.scraper.config.CaptionMode;
 import com.autoshorts.scraper.util.ProcessRunner;
 import org.springframework.stereotype.Service;
 
@@ -31,16 +30,31 @@ public class WhisperCaptionService implements CaptionService {
         Files.createDirectories(captionsDir);
 
         Path expectedSrt = properties.getAssets().captionPath(redditId);
-        CaptionMode mode = properties.getCaptions().getMode();
+        String fingerprint = NarrationCache.captionFingerprint(properties, audioPath, narrationScript);
+        if (NarrationCache.matches(expectedSrt, fingerprint)) return expectedSrt;
 
-        if (mode == CaptionMode.SCRIPT_ALIGNED) {
-            return generateScriptAlignedCaptions(audioPath, captionsDir, expectedSrt, narrationScript);
+        // Whisper names its output after the input file. Isolate each run so a failed transcription
+        // cannot accidentally attach a previous voice's JSON or SRT to a new recording.
+        Path work = Files.createTempDirectory(captionsDir, "whisper-");
+        Path staged = work.resolve(expectedSrt.getFileName());
+        Path json = jsonPath(work, audioPath);
+        try {
+            switch (properties.getCaptions().getMode()) {
+                case SCRIPT_ALIGNED -> generateScriptAlignedCaptions(audioPath, work, staged, narrationScript);
+                case SENTENCE -> generateSentenceCaptions(audioPath, work, staged);
+                case BLOCK -> generateBlockCaptions(audioPath, work, staged);
+            }
+            if (Files.size(staged) == 0) throw new IllegalStateException("No captions generated.");
+            Path savedJson = captionsDir.resolve(redditId + ".json");
+            if (Files.exists(json)) Files.move(json, savedJson, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            else Files.deleteIfExists(savedJson);
+            return NarrationCache.store(staged, expectedSrt, fingerprint);
+        } finally {
+            try (var files = Files.list(work)) {
+                for (Path file : files.toList()) Files.deleteIfExists(file);
+            }
+            Files.deleteIfExists(work);
         }
-        if (mode == CaptionMode.SENTENCE) {
-            return generateSentenceCaptions(audioPath, captionsDir, expectedSrt);
-        }
-
-        return generateBlockCaptions(audioPath, captionsDir, expectedSrt);
     }
 
     private Path generateBlockCaptions(Path audioPath, Path captionsDir, Path expectedSrt) throws Exception {
@@ -59,7 +73,7 @@ public class WhisperCaptionService implements CaptionService {
     }
 
     private Path generateSentenceCaptions(Path audioPath, Path captionsDir, Path expectedSrt) throws Exception {
-        runWhisperJson(audioPath, captionsDir, null);
+        runWhisperJson(audioPath, captionsDir);
 
         Path whisperJson = jsonPath(captionsDir, audioPath);
         captionPostProcessor.writeSentenceSrt(whisperJson, expectedSrt);
@@ -70,18 +84,18 @@ public class WhisperCaptionService implements CaptionService {
                                                Path captionsDir,
                                                Path expectedSrt,
                                                String narrationScript) throws Exception {
-        String initialPrompt = scriptCaptionAligner.initialPrompt(narrationScript);
-        runWhisperJson(audioPath, captionsDir, initialPrompt);
+        // Giving Whisper the story as prior context can suppress the beginning of short recordings.
+        runWhisperJson(audioPath, captionsDir);
 
         Path whisperJson = jsonPath(captionsDir, audioPath);
         List<CaptionCue> cues = scriptCaptionAligner.buildCues(whisperJson, narrationScript);
-        SrtWriter.write(expectedSrt, cues);
+        SrtWriter.write(expectedSrt, SpeechPauses.adjust(properties.getFfmpeg().getPath(), audioPath, cues));
 
         System.out.println("CAPTIONS: Generated " + cues.size() + " script-aligned subtitle cues.");
         return expectedSrt;
     }
 
-    private void runWhisperJson(Path audioPath, Path captionsDir, String initialPrompt) throws Exception {
+    private void runWhisperJson(Path audioPath, Path captionsDir) throws Exception {
         List<String> command = new ArrayList<>();
         command.add(properties.getWhisper().getCommand());
         command.add(audioPath.toString());
@@ -93,11 +107,6 @@ public class WhisperCaptionService implements CaptionService {
         command.add("json");
         command.add("--output_dir");
         command.add(captionsDir.toString());
-
-        if (initialPrompt != null && !initialPrompt.isBlank()) {
-            command.add("--initial_prompt");
-            command.add(initialPrompt);
-        }
 
         System.out.println("CAPTIONS: Generating word timestamps with whisper...");
         ProcessRunner.run(command, 60);

@@ -1,70 +1,89 @@
 package com.autoshorts.scraper.service;
 
+import com.autoshorts.scraper.Model.*;
+import com.autoshorts.scraper.repository.*;
+import java.time.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.LocalDate;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-
-import com.autoshorts.scraper.Model.AutomationState;
-import com.autoshorts.scraper.repository.AutomationStateRepository;
-
 @Service
+@RequiredArgsConstructor
+@ConditionalOnProperty(name = "autoshorts.worker.enabled", havingValue = "true", matchIfMissing = true)
 public class AutomatedWorker {
 
-    private final VideoPipelineOrchestrator videoPipelineOrchestrator;
-    private final ScrapeScheduler scrapeScheduler;
-    private final AutomationStateRepository automationStateRepository;
-    private final AtomicBoolean scrapeInProgress = new AtomicBoolean(false);
+    private final VideoPipelineOrchestrator renderer;
+    private final QueueProcessor imports;
+    private final QueueRepository queue;
+    private final AutomationStateRepository state;
+    private final SettingsRepository settings;
+    private final RedditApi reddit;
+    private volatile boolean ready;
+    private Instant nextRender = Instant.MIN;
+    private Instant nextImport = Instant.MIN;
 
-    private static final LocalTime START_TIME = LocalTime.of(9, 0);
-    private static final LocalTime END_TIME = LocalTime.of(21, 0);
-    private static final String SCRAPE_STATE_KEY = "reddit-scrape";
-    private static final int MAX_DAILY_RUNS = 9;
-
-    public AutomatedWorker(VideoPipelineOrchestrator videoPipelineOrchestrator,
-                           ScrapeScheduler scrapeScheduler,
-                           AutomationStateRepository automationStateRepository) {
-        this.videoPipelineOrchestrator = videoPipelineOrchestrator;
-        this.scrapeScheduler = scrapeScheduler;
-        this.automationStateRepository = automationStateRepository;
+    @EventListener(ApplicationReadyEvent.class)
+    public void initialize() {
+        renderer.recover();
+        ready = true;
     }
 
-    @Scheduled(fixedDelay = 5, timeUnit = TimeUnit.MINUTES)
-    public synchronized void scheduleManager() {
-        LocalDateTime now = LocalDateTime.now();
-        LocalTime currentTime = now.toLocalTime();
+    @Scheduled(fixedDelay = 2500)
+    public void render() {
+        if (!ready) return;
+        renderer.retryDue();
+        var config = settings.current();
+        boolean scheduled = inWindow(config) && !Instant.now().isBefore(nextRender);
+        if (scheduled) nextRender = Instant.now().plusSeconds(config.getIntervalMinutes() * 60L);
+        renderer.process(!scheduled);
+    }
 
-        AutomationState state = automationStateRepository.findById(SCRAPE_STATE_KEY)
-                .orElseGet(() -> new AutomationState(SCRAPE_STATE_KEY, now.toLocalDate(), 0));
-        if (!now.toLocalDate().equals(state.getRunDate())) {
-            state.setRunDate(now.toLocalDate());
-            state.setRunCount(0);
+    @Scheduled(fixedDelay = 5000)
+    public void ingest() {
+        if (!ready || !reddit.ready()) return;
+        if (queue.findFirstByImmediateTrueAndStatusOrderByIdAsc(QueueItem.PENDING).isPresent()) {
+            imports.process(true);
+            return;
         }
-
-        if (!currentTime.isBefore(START_TIME) && currentTime.isBefore(END_TIME)
-                && state.getRunCount() < MAX_DAILY_RUNS
-                && scrapeInProgress.compareAndSet(false, true)) {
-                int runNumber = state.getRunCount();
-                state.setRunCount(runNumber + 1);
-                automationStateRepository.save(state);
-                scrapeScheduler.runScrapeWithJitter(runNumber, () -> {
-                    scrapeInProgress.set(false);
+        var config = settings.current();
+        if (!inWindow(config) || Instant.now().isBefore(nextImport)) return;
+        nextImport = Instant.now().plusSeconds(config.getIntervalMinutes() * 60L);
+        LocalDate day = LocalDate.now();
+        AutomationState counter = state
+            .findById("reddit-scrape")
+            .filter(s -> day.equals(s.getRunDate()))
+            .orElseGet(() -> new AutomationState("reddit-scrape", day, 0));
+        if (counter.getRunCount() >= config.getDailyImports()) return;
+        if (
+            queue.findFirstByStatusOrderByIdAsc(QueueItem.PENDING).isEmpty() && !config.getCommunities().isBlank()
+        ) {
+            String[] subs = config.getCommunities().split(", *");
+            String sub = subs[
+                Math.floorMod(Instant.now().getEpochSecond() / 60 / config.getIntervalMinutes(), subs.length)
+            ];
+            reddit
+                .discover(sub)
+                .stream()
+                .filter(url -> !queue.existsByUrl(url))
+                .limit(3)
+                .forEach(url -> {
+                    QueueItem item = new QueueItem();
+                    item.setUrl(url);
+                    queue.save(item);
                 });
-        } else {
-            automationStateRepository.save(state);
+        }
+        if (queue.findFirstByStatusOrderByIdAsc(QueueItem.PENDING).isPresent()) {
+            counter.setRunCount(counter.getRunCount() + 1);
+            state.save(counter);
+            imports.processNextInQueue();
         }
     }
 
-    @Scheduled(fixedDelay = 30, timeUnit = TimeUnit.MINUTES)
-    public void scheduledVideoRenderer() {
-        LocalTime currentTime = LocalTime.now();
-        if (currentTime.isAfter(START_TIME) && currentTime.isBefore(END_TIME)) {
-            System.out.println("AutomatedWorker: Checking for pending videos to render...");
-            videoPipelineOrchestrator.processNextStoryForVideo();
-        }
+    private boolean inWindow(StudioSettings s) {
+        int h = LocalTime.now().getHour();
+        return s.isAutomation() && h >= s.getStartHour() && h < s.getEndHour();
     }
 }

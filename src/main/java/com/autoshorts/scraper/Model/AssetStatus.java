@@ -5,5 +5,6 @@ public enum AssetStatus {
     AUDIO_READY,
     RENDERING,
     COMPLETE,
+    CANCELLED,
     FAILED
 }

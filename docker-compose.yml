@@ -1,13 +1,12 @@
 services:
   db:
     image: postgres:15
-    container_name: reddit_db
     environment:
       POSTGRES_USER: user
-      POSTGRES_PASSWORD: password
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-password}
       POSTGRES_DB: reddit_archive
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -21,14 +20,39 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    ports:
+      - "127.0.0.1:${STUDIO_PORT:-8080}:8080"
     environment:
       DB_URL: jdbc:postgresql://db:5432/reddit_archive
       DB_USER: user
-      DB_PASSWORD: password
+      DB_PASSWORD: ${DB_PASSWORD:-password}
+      BIND_ADDRESS: 0.0.0.0
       AUTOSHORTS_CLI_ENABLED: "false"
+      STUDIO_PASSWORD: ${STUDIO_PASSWORD:-}
+      TZ: ${TZ:-UTC}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_ADAM_ID: ${ELEVENLABS_ADAM_ID:-eGSd0uV8dNQnZuEEX9lu}
+      REDDIT_IMPORTS_ENABLED: ${REDDIT_IMPORTS_ENABLED:-false}
+      REDDIT_CLIENT_ID: ${REDDIT_CLIENT_ID:-}
+      REDDIT_CLIENT_SECRET: ${REDDIT_CLIENT_SECRET:-}
+      REDDIT_REFRESH_TOKEN: ${REDDIT_REFRESH_TOKEN:-}
+      REDDIT_TOKEN: ${REDDIT_TOKEN:-}
+      REDDIT_USER_AGENT: ${REDDIT_USER_AGENT:-}
+      PUBLISHING_ENABLED: ${PUBLISHING_ENABLED:-false}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      YOUTUBE_REFRESH_TOKEN: ${YOUTUBE_REFRESH_TOKEN:-}
+      YOUTUBE_TOKEN: ${YOUTUBE_TOKEN:-}
+      INSTAGRAM_TOKEN: ${INSTAGRAM_TOKEN:-}
+      INSTAGRAM_USER_ID: ${INSTAGRAM_USER_ID:-}
+      INSTAGRAM_LOGIN: ${INSTAGRAM_LOGIN:-INSTAGRAM}
+      INSTAGRAM_VERSION: ${INSTAGRAM_VERSION:-v25.0}
+      TIKTOK_TOKEN: ${TIKTOK_TOKEN:-}
     volumes:
       - ./assets/backgrounds:/app/assets/backgrounds
       - ./output:/app/output
+      - whisper_cache:/root/.cache/whisper
 
 volumes:
   postgres_data:
+  whisper_cache:

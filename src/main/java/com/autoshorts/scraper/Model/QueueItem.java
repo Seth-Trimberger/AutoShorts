@@ -11,6 +11,8 @@ public class QueueItem {
 
     public static final int PENDING = 0;
     public static final int PROCESSED = 1;
+    public static final int SKIPPED = 3;
+    public static final int CANCELLED = 4;
     public static final int FAILED = 2;
 
     @Id
@@ -31,5 +33,8 @@ public class QueueItem {
     private String errorMessage;
 
     // We add a timestamp so we can be 100% sure we process in order
+    private Boolean immediate;
+    @Column(columnDefinition="TEXT")
+    private String optionsJson;
     private LocalDateTime createdAt = LocalDateTime.now();
 }

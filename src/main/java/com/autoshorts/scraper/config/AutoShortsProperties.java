@@ -22,6 +22,7 @@ public class AutoShortsProperties {
     private final Captions captions = new Captions();
     private final Video video = new Video();
     private final Cli cli = new Cli();
+    private final Scraping scraping = new Scraping();
 
     @PostConstruct
     public void ensureDirectoriesExist() throws IOException {
@@ -57,6 +58,31 @@ public class AutoShortsProperties {
 
     public Cli getCli() {
         return cli;
+    }
+
+    public Scraping getScraping() {
+        return scraping;
+    }
+
+    public static class Scraping {
+        private boolean saveHtml;
+        private String diagnosticsDir = "output/scrapes";
+
+        public boolean isSaveHtml() {
+            return saveHtml;
+        }
+
+        public void setSaveHtml(boolean saveHtml) {
+            this.saveHtml = saveHtml;
+        }
+
+        public String getDiagnosticsDir() {
+            return diagnosticsDir;
+        }
+
+        public void setDiagnosticsDir(String diagnosticsDir) {
+            this.diagnosticsDir = diagnosticsDir;
+        }
     }
 
     public static class Cli {
@@ -123,15 +149,11 @@ public class AutoShortsProperties {
     }
 
     public static class Tts {
-        private String voice = "en-GB-SoniaNeural";
-        private String provider = "edge-tts";
+        private String voice = "en-US-AndrewMultilingualNeural";
         private String edgeTtsCommand = "edge-tts";
-        private String voiceMode = "random";
+        private String voiceMode = "fixed";
         private List<String> voices = new ArrayList<>(List.of(
-                "en-AU-NatashaNeural",
-                "en-GB-RyanNeural",
-                "en-GB-SoniaNeural",
-                "en-IE-EmilyNeural"
+                "en-US-AndrewMultilingualNeural", "en-US-AvaMultilingualNeural"
         ));
 
         public String getVoice() {
@@ -140,14 +162,6 @@ public class AutoShortsProperties {
 
         public void setVoice(String voice) {
             this.voice = voice;
-        }
-
-        public String getProvider() {
-            return provider;
-        }
-
-        public void setProvider(String provider) {
-            this.provider = provider;
         }
 
         public String getEdgeTtsCommand() {
@@ -183,7 +197,8 @@ public class AutoShortsProperties {
         }
 
         public void setPath(String path) {
-            this.path = path;
+            String full = "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg";
+            this.path = "ffmpeg".equals(path) && Files.isExecutable(Path.of(full)) ? full : path;
         }
     }
 

@@ -4,6 +4,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -13,8 +14,13 @@ public final class ProcessRunner {
     }
 
     public static void run(List<String> command, long timeoutMinutes) throws IOException, InterruptedException {
+        run(command, timeoutMinutes, null);
+    }
+
+    public static void run(List<String> command, long timeoutMinutes, Path stdout) throws IOException, InterruptedException {
         ProcessBuilder builder = new ProcessBuilder(command);
-        builder.redirectErrorStream(true);
+        if (stdout == null) builder.redirectErrorStream(true);
+        else builder.redirectOutput(stdout.toFile());
 
         Process process = builder.start();
 
@@ -23,9 +29,10 @@ public final class ProcessRunner {
         StringBuilder output = new StringBuilder();
         Thread reader = new Thread(() -> {
             try (BufferedReader br = new BufferedReader(
-                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                    new InputStreamReader(stdout == null ? process.getInputStream() : process.getErrorStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = br.readLine()) != null) {
+                    if (output.length() > 16000) output.delete(0, 8000);
                     output.append(line).append(System.lineSeparator());
                 }
             } catch (IOException ignored) {}
@@ -33,7 +40,15 @@ public final class ProcessRunner {
         reader.setDaemon(true);
         reader.start();
 
-        if (!process.waitFor(timeoutMinutes, TimeUnit.MINUTES)) {
+        boolean finished;
+        try {
+            finished = process.waitFor(timeoutMinutes, TimeUnit.MINUTES);
+        } catch (InterruptedException e) {
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+            throw e;
+        }
+        if (!finished) {
             process.destroyForcibly();
             throw new IOException("Command timed out after " + timeoutMinutes + " minutes: " + String.join(" ", command));
         }
